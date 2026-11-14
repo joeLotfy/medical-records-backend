@@ -16,6 +16,63 @@ const PROMPT =
     "If a field is not present, use an empty string."
 ;
 
+//models to try in order
+const MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+
+const RETRYABLE_ERROR_STATUS = [429,500,503,504];
+const MAX_ATTEMPTS = 3;     //per model
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const EXTRACTION_CONFIG = {
+    responseMimeType: "application/json",
+    responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+            documentType: { type: Type.STRING },
+            date: { type: Type.STRING },
+            provider: { type: Type.STRING },
+            language: { type: Type.STRING },
+            fullText: { type: Type.STRING },
+        },
+        required: ["documentType", "fullText"],
+    },
+}
+
+async function generateWithRetry(mimeType, base64){
+    let lastError;
+
+    for (const model of MODELS){
+        for(let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++){
+            try {
+                return await ai.models.generateContent({
+                    model,
+                    contents: [
+                        { inlineData: {mimeType, data: base64} },
+                        {text: PROMPT},
+                    ],
+                    config: EXTRACTION_CONFIG,
+                });
+            } catch (err) {
+                lastError = err;
+
+                if(!RETRYABLE_ERROR_STATUS.includes(err.status)) throw err;
+
+                console.warn(`${model} attempt ${attempt} failed with ${err.status}: ${err}`);
+
+                if (attempt < MAX_ATTEMPTS) {
+                    await sleep(1000 * 2 ** (attempt - 1) + Math.random() * 500);
+                }
+            }
+        }
+
+        //all attempts for this model failed, we move to next model
+        console.warn(`Giving up on ${model}, tring next model if there is any`);
+    }
+    //every model and every attempt failed
+    throw lastError;
+}
+
 //health check + a wake up call
 app.get("/", (req, res) => res.send("ok"));
 
@@ -34,28 +91,7 @@ app.post("/extract", async (req, res) => {
     
     try {
         //make the response
-        const response = await ai.models.generateContent({
-            model: "gemini-3.6-flash",  //model
-            contents: [
-                { inlineData: { mimeType, data:base64 } },  //the file
-                { text: PROMPT },                           //prompt
-            ],
-            config: {
-                //the json format i need in response
-                responseMimeType: "application/json",
-                responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                        documentType: { type: Type.STRING },
-                        date: { type: Type.STRING },
-                        provider: { type: Type.STRING },
-                        language: { type: Type.STRING },
-                        fullText: { type: Type.STRING },
-                    },
-                    required: ["documentType", "fullText"],
-                },
-            },
-        });
+        const response = await generateWithRetry(mimeType, base64);
 
         //respons.text is a json string; turn it into an object and send it back.
         res.json(JSON.parse(response.text));
