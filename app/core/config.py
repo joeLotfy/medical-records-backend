@@ -15,8 +15,8 @@ class Settings:
     firebase_project_id: str
 
 
-# os.environ[...] with square brackets crashes at startup if a variable is
-# missing, which is what we want: fail immediately, not on the first request
+#os.environ[...] with square brackets crashes at startup if a variable is
+#missing, which is what we want: fail immediately, not on the first request
 settings = Settings(
     gemini_api_key=os.environ["GEMINI_API_KEY"],
     firebase_project_id=os.environ["FIREBASE_PROJECT_ID"],
